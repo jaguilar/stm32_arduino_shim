@@ -1,86 +1,189 @@
 #include "Arduino.h"
 
-#include <format>
+#if defined(STM32G474xx)
+#include "stm32g4xx.h"
+#include "stm32g4xx_ll_utils.h"
+#include "stm32g4xx_ll_tim.h"
+#endif
+
+#include <cstring>
+#include <cstdio>
 #include <iterator>
 #include <string>
 
-#if defined(STM32G474xx)
-#include "stm32g4xx.h"
+// Global Serial pointer initialization
+static PrintfPrint SerialInstance;
+PrintfPrint* SerialPtr = &SerialInstance;
+
+void delay(uint32_t ms) {
+  HAL_Delay(ms);
+}
 
 void delayMicroseconds(uint32_t us) {
-  if (us > 1000 && __get_IPSR() == 0) {
-    delay(us / 1000);
-    us %= 1000;
+  uint32_t start = DWT->CYCCNT;
+  uint32_t ticks = us * (SystemCoreClock / 1000000);
+  while ((DWT->CYCCNT - start) < ticks) {
   }
+}
 
-  uint32_t start_tick = DWT->CYCCNT;
-  uint32_t delay_ticks = (SystemCoreClock / 1000000) * us;
-  while ((DWT->CYCCNT - start_tick) < delay_ticks) {
-  }
+uint32_t millis() {
+  return HAL_GetTick();
 }
 
 uint32_t micros() {
-  uint32_t m0 = HAL_GetTick();
-  __IO uint32_t u0 = SysTick->VAL;
-  uint32_t m1 = HAL_GetTick();
-  __IO uint32_t u1 = SysTick->VAL;
-  const uint32_t tms = SysTick->LOAD + 1;
-
-  if (m1 != m0) {
-    return (m1 * 1000 + ((tms - u1) * 1000) / tms);
-  } else {
-    return (m0 * 1000 + ((tms - u0) * 1000) / tms);
-  }
+  return (uint32_t)( (uint64_t)DWT->CYCCNT * 1000000 / SystemCoreClock );
 }
 
-std::size_t Print::print(const char c[]) {
-  return write(reinterpret_cast<const uint8_t*>(c), strlen(c));
+std::size_t Print::print(const char* s) {
+  return write(reinterpret_cast<const uint8_t*>(s), strlen(s));
 }
+
 std::size_t Print::print(char c) {
   return write(reinterpret_cast<const uint8_t*>(&c), 1);
 }
-std::size_t Print::print(unsigned char n, int base) {
-  return print(static_cast<unsigned long>(n), base);
+
+std::size_t Print::print(unsigned char b, int base) {
+  return print((unsigned long)b, base);
 }
+
 std::size_t Print::print(int n, int base) {
-  return print(static_cast<long>(n), base);
+  return print((long)n, base);
 }
+
 std::size_t Print::print(unsigned int n, int base) {
-  return print(static_cast<unsigned long>(n), base);
+  return print((unsigned long)n, base);
 }
+
 std::size_t Print::print(long n, int base) {
-  // Implement the logic for printing long integers
-  if (n < 0) {
-    uint8_t minus = '-';
-    write(&minus, 1);
-    n = -n;
+  char buf[65];
+  int len = 0;
+  if (base == 10) {
+    len = std::snprintf(buf, sizeof(buf), "%ld", n);
+  } else {
+    len = std::snprintf(buf, sizeof(buf), (base == 16 ? "%lx" : (base == 8 ? "%lo" : "%lu")), (unsigned long)n);
   }
-  return print(static_cast<unsigned long>(n), base);
+  return write(reinterpret_cast<const uint8_t*>(buf), len);
 }
+
 std::size_t Print::print(unsigned long n, int base) {
-  char buf[64];
-  switch (base) {
-    case 10:
-      std::format_to(buf, "{}", n);
-      break;
-    case 16:
-      std::format_to(buf, "{:x}", n);
-      break;
-    case 8:
-      std::format_to(buf, "{:o}", n);
-      break;
-    case 2:
-      std::format_to(buf, "{:b}", n);
-      break;
-    default:
-      break;
+  char buf[65];
+  if (base == 2) {
+    char* p = buf + 64;
+    *p = '\0';
+    if (n == 0) *--p = '0';
+    else {
+      while (n > 0) {
+        *--p = (n & 1) ? '1' : '0';
+        n >>= 1;
+      }
+    }
+    return write(reinterpret_cast<const uint8_t*>(p), strlen(p));
   }
-  return write(reinterpret_cast<const uint8_t*>(buf), strlen(buf));
+  int len = std::snprintf(buf, sizeof(buf), (base == 16 ? "%lx" : (base == 8 ? "%lo" : "%lu")), n);
+  return write(reinterpret_cast<const uint8_t*>(buf), len);
 }
 
 std::size_t Print::print(double n, int digits) {
-  char buf[64];
-  std::format_to(buf, "{:.{}f}", n, digits);
-  return write(reinterpret_cast<const uint8_t*>(buf), strlen(buf));
+  if (std::isnan(n)) return print("nan");
+  if (std::isinf(n)) return print("inf");
+  if (n > 4294967040.0) return print("ovf");
+  if (n < -4294967040.0) return print("ovf");
+
+  std::size_t n_chars = 0;
+  if (n < 0.0) {
+    n_chars += print('-');
+    n = -n;
+  }
+
+  // Rounding
+  double rounding = 0.5;
+  for (int i = 0; i < digits; ++i) {
+    rounding /= 10.0;
+  }
+  n += rounding;
+
+  // Integer part
+  unsigned long int_part = (unsigned long)n;
+  double remainder = n - (double)int_part;
+  n_chars += print(int_part);
+
+  if (digits > 0) {
+    n_chars += print('.');
+    while (digits-- > 0) {
+      remainder *= 10.0;
+      unsigned int digit = (unsigned int)remainder;
+      n_chars += print(digit);
+      remainder -= (double)digit;
+    }
+  }
+  return n_chars;
 }
-#endif
+
+std::size_t Print::print(const __FlashStringHelper* s) {
+  return print(reinterpret_cast<const char*>(s));
+}
+
+std::size_t Print::println(const char* s) {
+  std::size_t len = strlen(s);
+  char buf[len + 3];
+  std::memcpy(buf, s, len);
+  buf[len] = '\r';
+  buf[len+1] = '\n';
+  buf[len+2] = '\0';
+  return write(reinterpret_cast<const uint8_t*>(buf), len + 2);
+}
+
+std::size_t Print::println(char c) {
+  char buf[4] = {c, '\r', '\n', '\0'};
+  return write(reinterpret_cast<const uint8_t*>(buf), 3);
+}
+
+std::size_t Print::println(unsigned char b, int base) {
+  return println((unsigned long)b, base);
+}
+
+std::size_t Print::println(int n, int base) {
+  return println((long)n, base);
+}
+
+std::size_t Print::println(unsigned int n, int base) {
+  return println((unsigned long)n, base);
+}
+
+std::size_t Print::println(long n, int base) {
+  char buf[67];
+  int len = 0;
+  if (base == 10) {
+    len = std::snprintf(buf, sizeof(buf), "%ld\r\n", n);
+  } else {
+    len = std::snprintf(buf, sizeof(buf), (base == 16 ? "%lx\r\n" : (base == 8 ? "%lo\r\n" : "%lu\r\n")), (unsigned long)n);
+  }
+  return write(reinterpret_cast<const uint8_t*>(buf), len);
+}
+
+std::size_t Print::println(unsigned long n, int base) {
+  char buf[67];
+  int len = std::snprintf(buf, sizeof(buf), (base == 16 ? "%lx\r\n" : (base == 8 ? "%lo\r\n" : (base == 10 ? "%lu\r\n" : "%lu\r\n"))), n);
+  if (base == 2) {
+    return print(n, base) + println();
+  }
+  return write(reinterpret_cast<const uint8_t*>(buf), len);
+}
+
+std::size_t Print::println(double n, int digits) {
+  return print(n, digits) + println();
+}
+
+std::size_t Print::println(const __FlashStringHelper* s) {
+  return println(reinterpret_cast<const char*>(s));
+}
+
+std::size_t Print::println() {
+  return write(reinterpret_cast<const uint8_t*>("\r\n"), 2);
+}
+
+extern "C" int _write(int file, char* ptr, int len);
+
+std::size_t PrintfPrint::write(const uint8_t* buffer, std::size_t size) {
+  return _write(1, (char*)buffer, size);
+}
