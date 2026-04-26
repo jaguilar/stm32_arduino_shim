@@ -30,9 +30,7 @@ uint32_t millis() {
   return HAL_GetTick();
 }
 
-uint32_t micros() {
-  return (uint32_t)( (uint64_t)DWT->CYCCNT * 1000000 / SystemCoreClock );
-}
+uint32_t micros() { return DWT->CYCCNT / (SystemCoreClock / 1'000'000); }
 
 std::size_t Print::print(const char* s) {
   return write(reinterpret_cast<const uint8_t*>(s), strlen(s));
