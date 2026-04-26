@@ -11,6 +11,8 @@
 #include <cstring>
 #include <string>
 
+#include "perf_counter.h"
+
 #ifndef NOT_SET
 #define NOT_SET -1
 #endif
