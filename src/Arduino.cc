@@ -1,5 +1,7 @@
 #include "Arduino.h"
 
+#include "cmsis_os2.h"
+
 #if defined(STM32G474xx)
 #include "stm32g4xx.h"
 #include "stm32g4xx_ll_utils.h"
@@ -15,13 +17,11 @@
 static PrintfPrint SerialInstance;
 PrintfPrint* SerialPtr = &SerialInstance;
 
-void delay(uint32_t ms) {
-  HAL_Delay(ms);
-}
+void delay(uint32_t ms) { osDelay(ms); }
 
 void delayMicroseconds(uint32_t us) {
   uint32_t start = DWT->CYCCNT;
-  uint32_t ticks = us * (SystemCoreClock / 1000000);
+  uint32_t ticks = us * (SystemCoreClock / 1'000'000);
   while ((DWT->CYCCNT - start) < ticks) {
   }
 }
